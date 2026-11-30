@@ -1,7 +1,7 @@
 # RuleForge (the Evil Plan)
 
 Hypothesis: an LLM can turn a human policy into Rego, and OPA then enforces it outside the agent.
-This repo is the experiment harness. **The reference Rego is the answer key.**
+This repo is the experiment harness. **The reference Rego is the answer key.** 
 
 ```
 policy PDF ──► intake ──► sections.json ─┐
