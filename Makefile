@@ -17,7 +17,8 @@ test:
 
 MODELS ?= ollama_chat/qwen2.5-coder:7b
 RUNS ?= 1
+MODE ?= rules
 proxy:            ## OPTIONAL shared LiteLLM proxy. Loads .env first. Note the port it prints.
 	set -a; . ./.env; set +a; litellm --config litellm/config.yaml
 bench:            ## default path: MODELS=ollama_chat/<model>. Aliases like local-small need the proxy and LITELLM_BASE_URL
-	$(PY) ruleforge.bench --models $(MODELS) --runs $(RUNS)
+	$(PY) ruleforge.bench --models $(MODELS) --runs $(RUNS) --mode $(MODE)

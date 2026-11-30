@@ -39,3 +39,14 @@ def test_scorer_reports_compile_failure(tmp_path):
     bad = tmp_path / "bad.rego"; bad.write_text("package acme.wealth\nresult := {")
     r = score.score(KEY, str(bad), [{"action": "x"}])
     assert r["compiles"] is False and r["pass_rate"] == 0.0
+
+def test_bench_folder_names_have_no_colons():
+    from ruleforge.bench import safe
+    assert ":" not in safe("ollama_chat/qwen2.5-coder:7b") and "/" not in safe("ollama_chat/qwen2.5-coder:7b")
+
+@needs_opa
+def test_candidate_in_odd_folder_still_compiles(tmp_path):
+    from ruleforge.bench import safe
+    d = tmp_path / safe("ollama_chat/qwen2.5-coder:7b"); d.mkdir()
+    (d / "c.rego").write_text(open(KEY).read())
+    assert score.score(KEY, str(d / "c.rego"), [{"action": "x"}])["compiles"] is True

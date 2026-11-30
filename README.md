@@ -10,6 +10,12 @@ key fields ──► contract.json ────────────┼─►
 key Rego ──► gen_inputs ──► ~1000 cases ─┴────────────────► opa eval (key vs candidate) ──► score
 ```
 
+Two extraction modes (`MODE=rules` is the default, `MODE=whole` is the first attempt):
+- **rules:** a fixed engine (`skeleton.py`) holds the result shape, decision precedence and fail closed checks. The model gets
+  one policy rule per call and writes only `findings` and `required` fragments. Each fragment is checked alone, retried once
+  with the compiler error, and dropped if it still fails. Dropped rules count as missing coverage.
+- **whole:** the model writes the entire Rego file from the whole PDF in one call.
+
 The extractor sees the PDF and the input contract (field names, types, roles, actions). It never sees the key's logic.
 Expected results come from running the key on the generated inputs, so the test is not circular.
 
@@ -21,7 +27,8 @@ Expected results come from running the key on the generated inputs, so the test 
 | Input contract and 1,000 case generator | Working |
 | Scorer (decision and missing approvals vs the key) | Working. Key against itself scores 100%. A mutated key is caught by the tests |
 | Tests (`make test`) | 6 passing |
-| LLM extraction with a local model | **Not measured yet.** Wired up, no result recorded |
+| Per rule extraction (fixed engine plus fragments) | Built and tested with a fake model only (retry, drop, assemble, score). **No real model result yet** |
+| Whole PDF extraction with Qwen 7B (first run) | Failed: a 982 byte stub that ignored the policy. That run also hit a path bug, now fixed |
 | Hosted models (Anthropic, Bedrock and others) | Not used. No approved access. Config blocks are commented out |
 | Human control group | Not started |
 | Hypothesis (90% on about 1,000 tests) | **Untested.** A 7B local model proves the pipeline, not the hypothesis |
@@ -62,11 +69,11 @@ curl -s localhost:11434                     # "Ollama is running"
 ```bash
 make bench MODELS=ollama_chat/qwen2.5-coder:7b RUNS=1
 ```
-Expect minutes per attempt on a 16 GB machine. If the Rego does not compile, the extractor retries once with the `opa check`
+This runs one call per rule (34 calls). Expect tens of minutes on a 16 GB machine, longer when fragments are retried. `MODE=whole` runs the single call version. If the Rego does not compile, the extractor retries once with the `opa check`
 error, so time can double. Close heavy apps while it runs.
 
 **5. Read the result** in `runs/<date>/`: `summary.csv` (one line per run), and per run `candidate.rego`,
-`doubts.json` (ambiguities and conflicts the model raised) and `score.json` (pass rate, wrong ALLOW, missing rules, sample failures).
+`rule_status.json` (per rule: ok, empty, or dropped with the compiler error), `fragments/` (one file per rule), `doubts.json` (ambiguities and conflicts the model raised) and `score.json` (pass rate, wrong ALLOW, missing rules, sample failures).
 Small local models often fail to compile or break the two block answer format. That is a valid result, and `score.json` keeps the `opa check` error.
 
 **Optional: shared LiteLLM proxy**
@@ -94,7 +101,7 @@ Cost is only meaningful for hosted models. For a local model, read time.
 |---|---|
 | `inputs/` | What the extractor may read: the policy PDF |
 | `key/` | The answer key: Rego, rule inventory, example input, owner reference. `PATCHES.md` lists two fixes needed to compile it |
-| `src/ruleforge/` | `intake`, `contract`, `gen_inputs`, `opa`, `score`, `llm`, `extract`, `bench` |
+| `src/ruleforge/` | `intake`, `contract`, `gen_inputs`, `opa`, `score`, `llm`, `skeleton`, `extract_rules`, `extract`, `bench` |
 | `litellm/config.yaml` | Only for the optional proxy. Local Ollama alias, hosted models as commented blocks |
 | `runs/` | Generated files and results, git ignored |
 
@@ -107,6 +114,7 @@ Cost is only meaningful for hosted models. For a local model, read time.
 | `address already in use` on `ollama serve` | Ollama is already running. Nothing to fix |
 | `git push` permission denied (publickey) | No SSH key on GitHub. Use HTTPS with a fine grained token |
 | Rego fails with `allow {` or missing `if` | The model wrote old Rego syntax. The prompt asks for v1. Check `compile_error` in `score.json` |
+| Many rules dropped in `rule_status.json` | Read the `error` per rule. Usual causes: wrong flag or role name, old Rego syntax, a rule id that does not match. The model sees the error once and retries once |
 | Rego cut off or ignores late rules | Context window too small. Set `OLLAMA_NUM_CTX` (direct path) or fix `num_ctx` (proxy) |
 
 Only with the optional proxy:
@@ -119,7 +127,15 @@ Only with the optional proxy:
 | `Missing Anthropic API Key` | A hosted alias was called. Use `local-small`, or add the key to `.env` and restart |
 | Connection refused | Wrong port. Use the one `make proxy` printed |
 
+## What the fixed engine decides, so you can challenge it
+The model does not write: the result shape, the DENY, HOLD, REQUIRE_APPROVAL, ALLOW precedence, the fail closed checks
+(unsupported action, bad amount, policy version), and what counts as a valid approval (verified, not the requester, not a
+beneficiary or initiator, from policy Section 2). This makes small models usable and lets us score rule by rule, but it
+also means the experiment no longer tests whether a model can design that structure. Review `skeleton.py` with the key author.
+With no rule extracted, the engine returns ALLOW for a valid request. The scorer counts that as wrong ALLOW, on purpose.
+
 ## Known limits
+- Per rule extraction sees one rule at a time. Rules that refer to other rules or to the general sections are only as good as that rule's own text. Cross rule conflicts are the next step.
 - The key is a draft, unadjudicated. Ambiguities (AMB-01 to 07) and conflicts (CON-01 to 04) are reported in `doubts.json`, not scored as failures yet.
 - The extractor runs one shot on the whole PDF. A 500 page policy needs chunking by section.
 - Generated inputs use flag polarity inferred from the key. Review `gen_inputs.py` with the policy owner.
